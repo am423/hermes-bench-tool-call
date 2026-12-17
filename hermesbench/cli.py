@@ -589,6 +589,38 @@ def fixture_integrity(include_untracked: bool) -> None:
     console.print("[green]Fixture integrity OK[/green]")
 
 
+@main.command(name="trace-verify")
+@click.option("--path", "-p", required=True, help="Run directory (or any dir containing trace.jsonl)")
+def trace_verify(path: str) -> None:
+    """Verify the tamper-evident hash chain over trace.jsonl evidence.
+
+    Zero trust: do not assume the command-history evidence is pristine —
+    recompute its SHA-256 chain and flag any modification, removal, or
+    truncation before trusting scores derived from it.
+    """
+    from hermesbench.trace_chain import verify_trace_chain
+
+    root = Path(path)
+    traces = sorted(root.rglob("trace.jsonl"))
+    if not traces:
+        console.print(f"[yellow]no trace.jsonl found under {root}[/yellow]")
+        sys.exit(0)
+
+    failed = 0
+    for t in traces:
+        ok, detail = verify_trace_chain(t, t.parent / "trace_chain.json")
+        if ok:
+            console.print(f"[green]OK[/green]        {t}")
+        else:
+            failed += 1
+            console.print(f"[red]TAMPERED[/red]    {t}: {detail}")
+
+    if failed:
+        console.print(f"[red]{failed} trace(s) failed verification[/red]")
+        sys.exit(4)
+    console.print(f"[green]All {len(traces)} trace chain(s) intact[/green]")
+
+
 @main.command()
 @click.option("--path", "-p", required=True, help="Run directory")
 def stats(path: str) -> None:

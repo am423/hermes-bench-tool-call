@@ -24,6 +24,7 @@ from hermesbench.hermes_invocation import (
     hermes_python,
 )
 from hermesbench.runner import _run_verifier
+from hermesbench.trace_chain import record_trace_chain
 from hermesbench.types import TaskSpec, VerifierResult, VerifierStatus
 
 REPO = Path(__file__).resolve().parent.parent
@@ -544,6 +545,10 @@ def run_real_benchmark(
             _trajectory_to_trace(selected_trajectory_path, trace_path)
         else:
             trace_path.write_text("", encoding="utf-8")
+
+        # Record a tamper-evident hash chain over the trace (zero-trust audit
+        # anchor) before the verifier or any report reads the evidence.
+        record_trace_chain(trace_path, task_dir / "trace_chain.json")
 
         infra_reason = _detect_infra_error(
             completed=completed,
