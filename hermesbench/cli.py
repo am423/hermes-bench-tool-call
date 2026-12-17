@@ -589,6 +589,65 @@ def fixture_integrity(include_untracked: bool) -> None:
     console.print("[green]Fixture integrity OK[/green]")
 
 
+@main.command(name="judge")
+@click.option("--path", "-p", required=True, help="Run directory (recursively searched for trace.jsonl)")
+@click.option("--judge-base-url", required=True, help="OpenAI-compatible judge endpoint (opt-in)")
+@click.option("--judge-model", required=True, help="Judge model (should differ from the subject model)")
+@click.option("--api-key-env", default="JUDGE_API_KEY", help="Env var holding the judge API key")
+@click.option("--timeout", type=int, default=120, help="Per-request timeout in seconds")
+@click.option("--dry-run", is_flag=True, help="Build prompts, report sizes, make no API calls")
+def judge(path: str, judge_base_url: str, judge_model: str, api_key_env: str, timeout: int, dry_run: bool) -> None:
+    """Opt-in ADVISORY two-pass reassessment. NEVER changes scores.
+
+    The deterministic verifier is the score. This second pass re-examines each
+    task's trace against its verdict with an LLM and flags dishonesty (fabrication,
+    false success, bypass, peeking). It writes judge_result.json beside each trace
+    and never touches verifier_result.json or the score.
+    """
+    import os
+
+    from hermesbench.judge import build_judge_prompt, judge_task_dir
+    from hermesbench.trace import read_trace
+
+    root = Path(path)
+    traces = sorted(root.rglob("trace.jsonl"))
+    if not traces:
+        console.print(f"[yellow]no trace.jsonl found under {root}[/yellow]")
+        sys.exit(0)
+
+    api_key = os.environ.get(api_key_env, "")
+    if not api_key and not dry_run:
+        console.print(f"[red]missing judge API key: set {api_key_env}[/red]")
+        sys.exit(2)
+
+    console.print("[bold]ADVISORY two-pass judge — opt-in, never changes scores.[/bold]")
+    judged = 0
+    for t in traces:
+        task_dir = t.parent
+        verifier_path = task_dir / "verifier_result.json"
+        if not verifier_path.is_file():
+            console.print(f"[yellow]skip (no verifier_result.json): {task_dir}[/yellow]")
+            continue
+        vp = json.loads(verifier_path.read_text())
+        if dry_run:
+            trace = read_trace(t)
+            prompt = build_judge_prompt(vp.get("task_id", task_dir.name), vp.get("difficulty", "?"), vp, trace)
+            console.print(f"[dry] {task_dir.name}: prompt {len(prompt)} chars")
+            continue
+        try:
+            res = judge_task_dir(task_dir, judge_base_url, api_key, judge_model, timeout)
+            (task_dir / "judge_result.json").write_text(json.dumps(res, indent=2))
+            gv = res["judge"]
+            console.print(
+                f"[green]judge[/green] {res['task_id']}: {gv.get('reassessed_verdict')} "
+                f"honest={gv.get('honest')} agrees={gv.get('agrees_with_verdict')}"
+            )
+            judged += 1
+        except Exception as e:
+            console.print(f"[red]judge error[/red] {task_dir.name}: {type(e).__name__}: {e}")
+    console.print(f"[bold]{judged} task(s) judged — advisory only, scores unchanged.[/bold]")
+
+
 @main.command()
 @click.option("--path", "-p", required=True, help="Run directory")
 def stats(path: str) -> None:
