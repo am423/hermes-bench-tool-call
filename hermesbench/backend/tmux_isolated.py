@@ -265,7 +265,15 @@ class TmuxIsolatedEnvironment(BaseHermesBenchEnvironment):
             'export PS1="$ "',  # short prompt so pyte screen buffer is useful
             "export TERM=xterm-256color",
             "stty -echo",
-            "set +o history",  # don't pollute the session history
+            # Audit trail: never discard command logs. Redirect history into the
+            # run archive and flush after every command (PROMPT_COMMAND) so a
+            # killed session still leaves a record; the host ~/.bash_history stays
+            # untouched.
+            f"export HISTFILE={shlex.quote(str(self.worktree / '.hermesbench_command_history'))}",
+            "export HISTSIZE=100000",
+            "export HISTFILESIZE=100000",
+            "set -o history",
+            "export PROMPT_COMMAND='history -a'",
             *ulimits,
         ]
         return "\n".join(lines) + "\n"
